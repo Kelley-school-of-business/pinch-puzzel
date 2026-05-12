@@ -1,0 +1,1288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Pinch Puzzle — Hand Tracking Game</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --fg: #e6edf7;
+    --muted: #8aa0c0;
+    --accent: #5ee1ff;
+    --ok: #6ee7a0;
+    --warn: #ffcb5e;
+    --danger: #ff6b8a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--fg);
+    overflow: hidden; height: 100vh; width: 100vw;
+  }
+  body { display: flex; align-items: center; justify-content: center; }
+  #stage {
+    position: relative;
+    width: 1280px; height: 720px;
+    max-width: 100vw; max-height: 100vh;
+    background: #000; overflow: hidden;
+    border: 1px solid rgba(94,225,255,0.25);
+    border-radius: 8px;
+    box-shadow: 0 30px 80px rgba(0,0,0,0.5);
+  }
+  #video {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+  #canvas {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+  }
+  #hud { position: absolute; inset: 0; pointer-events: none; }
+  .panel {
+    position: absolute;
+    background: rgba(10, 14, 30, 0.75);
+    border: 1px solid rgba(94, 225, 255, 0.35);
+    border-radius: 10px;
+    padding: 10px 14px;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    font-size: 14px;
+    color: var(--fg);
+  }
+  #status { top: 14px; left: 14px; }
+  #status .dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--warn); margin-right: 8px; vertical-align: middle;
+    box-shadow: 0 0 8px currentColor;
+  }
+  #status.ok  .dot { background: var(--ok); }
+  #status.err .dot { background: var(--danger); }
+  #timer {
+    top: 14px; right: 14px;
+    font-variant-numeric: tabular-nums;
+    font-size: 24px; font-weight: 700;
+    color: var(--accent);
+  }
+  #diffLabel {
+    top: 14px; right: 170px;
+    font-size: 13px; color: var(--muted);
+  }
+  #diffLabel b { color: var(--accent); }
+  #soundBtn {
+    top: 64px; right: 14px;
+    pointer-events: auto;
+    cursor: pointer;
+    user-select: none;
+    font-size: 18px;
+    border: 1px solid rgba(94, 225, 255, 0.35);
+    background: rgba(10, 14, 30, 0.75);
+    color: var(--fg);
+    padding: 6px 12px;
+    border-radius: 10px;
+  }
+  #soundBtn.muted { color: var(--muted); }
+  #hint {
+    bottom: 14px; left: 50%; transform: translateX(-50%);
+    text-align: center; max-width: 80%;
+    font-size: 15px;
+  }
+  #leaderboard {
+    position: absolute; inset: 0;
+    display: none;
+    align-items: center; justify-content: center;
+    background: rgba(5, 8, 20, 0.94);
+    pointer-events: auto; z-index: 10;
+  }
+  #leaderboard.open { display: flex; }
+  #leaderboard .card {
+    width: min(92%, 480px);
+    background: #111a34;
+    border: 1px solid rgba(94, 225, 255, 0.4);
+    border-radius: 14px;
+    padding: 24px;
+  }
+  #leaderboard h1 { color: var(--accent); margin-bottom: 4px; font-size: 26px; }
+  #leaderboard p  { color: var(--muted); margin-bottom: 12px; }
+  #leaderboard #lbTime { color: var(--ok); font-weight: 700; font-size: 20px; }
+  .row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 2px;
+    border-bottom: 1px dashed rgba(255,255,255,.12);
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+    gap: 8px;
+  }
+  .row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .tg {
+    font-size: 11px; color: var(--muted);
+    border: 1px solid rgba(94, 225, 255, 0.3);
+    border-radius: 4px; padding: 1px 6px;
+  }
+  .row.me { color: var(--ok); font-weight: 700; }
+  #leaderboard input, #leaderboard button {
+    font: inherit; color: var(--fg);
+    background: #0b1020;
+    border: 1px solid rgba(94, 225, 255, 0.4);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-top: 10px;
+    width: 100%;
+  }
+  #leaderboard .btn-row { display: flex; gap: 8px; }
+  #leaderboard .btn-row > * { flex: 1; }
+  #leaderboard button {
+    cursor: pointer;
+    background: var(--accent); color: #001018;
+    border: none; font-weight: 700;
+  }
+  #leaderboard button.ghost {
+    background: transparent;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+  }
+  #lbTabs {
+    display: flex; gap: 6px; margin-top: 14px;
+    flex-wrap: wrap;
+  }
+  #lbTabs button {
+    flex: 1; margin-top: 0;
+    padding: 6px 10px;
+    font-size: 13px;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid rgba(255,255,255,0.15);
+    font-weight: 500;
+  }
+  #lbTabs button.active {
+    background: var(--accent);
+    color: #001018;
+    border-color: var(--accent);
+    font-weight: 700;
+  }
+  #lbList { margin-top: 10px; max-height: 220px; overflow-y: auto; }
+
+  #gateOverlay {
+    position: absolute; inset: 0;
+    background: rgba(5, 8, 20, 0.94);
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: auto; z-index: 20;
+  }
+  #gateOverlay.hidden { display: none; }
+  #gateOverlay .card {
+    width: min(92%, 500px);
+    background: #111a34;
+    border: 1px solid rgba(94, 225, 255, 0.4);
+    border-radius: 14px;
+    padding: 24px;
+    text-align: center;
+  }
+  #gateOverlay h1 { color: var(--accent); font-size: 28px; margin-bottom: 8px; }
+  #gateOverlay p  { color: var(--muted); margin-bottom: 16px; line-height: 1.5; }
+  #gateOverlay ul { text-align: left; color: var(--muted); font-size: 14px; margin: 0 0 16px 20px; }
+  #gateOverlay .label {
+    text-align: left; color: var(--fg); font-size: 13px;
+    margin: 12px 0 6px; font-weight: 600;
+  }
+  #diffChoices {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  }
+  #diffChoices button {
+    font: inherit; cursor: pointer;
+    padding: 10px 8px; border-radius: 8px;
+    background: #0b1020; color: var(--fg);
+    border: 1px solid rgba(94, 225, 255, 0.25);
+    font-size: 14px;
+  }
+  #diffChoices button.active {
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(94, 225, 255, 0.15) inset;
+  }
+  #diffChoices button small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  #soundToggle {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 12px; margin-top: 6px;
+    border: 1px solid rgba(94, 225, 255, 0.25);
+    border-radius: 8px;
+    background: #0b1020;
+    font-size: 14px;
+    cursor: pointer; user-select: none;
+  }
+  #gateOverlay button#startBtn {
+    margin-top: 18px;
+    font: inherit; background: var(--accent); color: #001018;
+    border: none; border-radius: 8px; padding: 12px 20px;
+    font-weight: 700; cursor: pointer; font-size: 16px;
+    width: 100%;
+  }
+  .ad-note {
+    color: var(--muted); font-size: 11px;
+    margin-top: 10px; text-align: center;
+  }
+  /* Ad overlay */
+  #adOverlay {
+    position: absolute; inset: 0;
+    z-index: 50;
+    background: #000;
+    display: none;
+    align-items: center; justify-content: center;
+    pointer-events: auto;
+  }
+  #adOverlay.open { display: flex; }
+  #adOverlay .ad-card {
+    position: relative;
+    width: min(92%, 640px);
+    aspect-ratio: 16 / 9;
+    background: linear-gradient(135deg, #1a2040 0%, #0b1020 100%);
+    border: 1px solid rgba(94, 225, 255, 0.35);
+    border-radius: 12px;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 12px; padding: 24px;
+    color: var(--fg);
+  }
+  #adOverlay .ad-label {
+    position: absolute; top: 10px; left: 14px;
+    font-size: 10px; color: var(--muted);
+    background: rgba(0,0,0,0.5); padding: 3px 8px; border-radius: 4px;
+    letter-spacing: 0.15em; font-weight: 700;
+  }
+  #adOverlay .ad-title {
+    font-size: 18px; color: var(--accent); font-weight: 700;
+  }
+  #adOverlay .ad-countdown {
+    font-size: 56px; font-weight: 700;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+  #adOverlay .ad-msg {
+    color: var(--muted); font-size: 13px;
+    text-align: center; max-width: 90%;
+    line-height: 1.5;
+  }
+  #adOverlay .ad-skip {
+    position: absolute; bottom: 12px; right: 14px;
+    font: inherit; font-size: 13px;
+    cursor: pointer;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.15);
+    color: var(--muted);
+    border-radius: 6px; padding: 8px 14px;
+    opacity: 0.5; pointer-events: none;
+    transition: opacity 0.3s;
+  }
+  #adOverlay .ad-skip.ready {
+    opacity: 1; pointer-events: auto;
+    color: var(--fg);
+    background: rgba(255,255,255,0.12);
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="canvas" width="1280" height="720"></canvas>
+
+  <div id="hud">
+    <div class="panel" id="status"><span class="dot"></span><span id="statusText">Loading…</span></div>
+    <div class="panel" id="diffLabel">Difficulty: <b id="diffLabelText">Easy</b></div>
+    <div class="panel" id="timer">00:00.00</div>
+    <button id="soundBtn" title="Toggle sound (M)">🔊 Sound</button>
+    <div class="panel" id="hint">Pinch (thumb + index finger) to interact.</div>
+  </div>
+
+  <div id="leaderboard">
+    <div class="card">
+      <h1>🏆 Puzzle Complete!</h1>
+      <p id="lbTime">Your time: —</p>
+      <input id="lbName" type="text" placeholder="Enter your name" maxlength="16" autocomplete="off"/>
+      <button id="lbSave">Save score</button>
+      <div id="lbTabs"></div>
+      <div id="lbList"></div>
+      <div class="btn-row" style="margin-top:14px;">
+        <button id="lbRestart" class="ghost">Play again</button>
+        <button id="lbClear"   class="ghost">Clear board</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="gateOverlay">
+    <div class="card">
+      <h1>Pinch Puzzle</h1>
+      <p>Live hand-tracked jigsaw. Take a selfie, it slices into a puzzle, and you solve it with pinch gestures.</p>
+      <ul>
+        <li>Pinch inside the box to capture a photo.</li>
+        <li>Pinch a scattered piece to grab it.</li>
+        <li>Release near its slot to snap it in.</li>
+      </ul>
+      <div class="label">Choose difficulty</div>
+      <div id="diffChoices"></div>
+      <div class="label">Sound</div>
+      <div id="soundToggle">
+        <span id="soundToggleLabel">🔊 Sound effects on</span>
+        <span style="color:var(--muted); font-size:12px;">click to toggle</span>
+      </div>
+      <button id="startBtn">Start (allow webcam)</button>
+      <div class="ad-note">This game shows an ad before play to support development.</div>
+    </div>
+  </div>
+
+  <!-- Ad overlay (used by both simulated and real ad flows) -->
+  <div id="adOverlay">
+    <div class="ad-card">
+      <div class="ad-label">AD</div>
+      <div class="ad-title" id="adTitle">Ad playing…</div>
+      <div class="ad-countdown" id="adCountdown">15</div>
+      <div class="ad-msg" id="adMsg">Your game will start automatically when the ad ends.</div>
+      <button class="ad-skip" id="adSkip">Skip ad</button>
+    </div>
+  </div>
+</div>
+
+<!-- MediaPipe Hands (legacy "solution" API — simplest to embed). -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+<script>
+(() => {
+  // ─── DOM refs ────────────────────────────────────────────────────────
+  const video          = document.getElementById('video');
+  const canvas         = document.getElementById('canvas');
+  const ctx            = canvas.getContext('2d');
+  const statusEl       = document.getElementById('status');
+  const statusText     = document.getElementById('statusText');
+  const timerEl        = document.getElementById('timer');
+  const hintEl         = document.getElementById('hint');
+  const diffLabelText  = document.getElementById('diffLabelText');
+  const soundBtn       = document.getElementById('soundBtn');
+  const lb             = document.getElementById('leaderboard');
+  const lbTime         = document.getElementById('lbTime');
+  const lbName         = document.getElementById('lbName');
+  const lbSave         = document.getElementById('lbSave');
+  const lbTabs         = document.getElementById('lbTabs');
+  const lbList         = document.getElementById('lbList');
+  const lbRestart      = document.getElementById('lbRestart');
+  const lbClear        = document.getElementById('lbClear');
+  const gate           = document.getElementById('gateOverlay');
+  const startBtn       = document.getElementById('startBtn');
+  const diffChoices    = document.getElementById('diffChoices');
+  const soundToggle    = document.getElementById('soundToggle');
+  const soundToggleLbl = document.getElementById('soundToggleLabel');
+
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // ─── Ad config ───────────────────────────────────────────────────────
+  // How ads work:
+  //  • Paste your GameMonetize game ID into AD_CONFIG.gameId after signing
+  //    up at https://gamemonetize.com (free, open registration).
+  //  • If gameId is empty, the game runs in SIMULATED AD mode: a fake
+  //    15-second overlay appears so you can test the UX. No real ads, no
+  //    revenue — this is only for local development.
+  //  • Ads need a real deployed domain to actually earn anything. Ad
+  //    networks don't pay on file:// or localhost.
+  //
+  // Ad flow:
+  //  • Pre-roll: one ad before the first game of the session (if preRoll).
+  //  • Interstitial: one ad every `interstitialEvery` completions.
+  //
+  // GameMonetize SDK docs: https://gamemonetize.com/sdk
+  const AD_CONFIG = {
+    gameId: 'gnyasbxwrd9wcg9ugqcngq475o88schy',  // GameMonetize game ID
+    preRoll: true,              // show an ad before the very first game
+    interstitialEvery: 2,       // show an ad every N completions (0 = never)
+    simulatedSeconds: 15,       // simulated-mode ad duration
+    simulatedSkipAfter: 5,      // show the "Skip ad" button after N seconds
+  };
+
+  // ─── Difficulty config ───────────────────────────────────────────────
+  // size = capture-box side in px. Piece side = size / n.
+  const DIFFICULTY = {
+    easy:   { n: 3, size: 360, label: 'Easy',   sub: '3×3 · 9 pieces'  },
+    medium: { n: 4, size: 440, label: 'Medium', sub: '4×4 · 16 pieces' },
+    hard:   { n: 5, size: 500, label: 'Hard',   sub: '5×5 · 25 pieces' },
+    expert: { n: 6, size: 540, label: 'Expert', sub: '6×6 · 36 pieces' },
+  };
+  let currentDiff = loadDiffPref() || 'easy';
+
+  // Dynamic geometry (recomputed when difficulty is chosen).
+  let N, BOX_SIZE, BOX_X, BOX_Y, GRID_SIZE, GRID_X, GRID_Y, PIECE,
+      GRAB_RADIUS, SNAP_RADIUS;
+
+  function applyDifficulty(key) {
+    currentDiff = key;
+    saveDiffPref(key);
+    const d = DIFFICULTY[key];
+    N         = d.n;
+    BOX_SIZE  = d.size;
+    BOX_X     = (W - BOX_SIZE) / 2;
+    BOX_Y     = (H - BOX_SIZE) / 2;
+    GRID_SIZE = BOX_SIZE;
+    GRID_X    = BOX_X;
+    GRID_Y    = BOX_Y;
+    PIECE     = GRID_SIZE / N;
+    GRAB_RADIUS = PIECE * 0.80;
+    SNAP_RADIUS = PIECE * 0.38;
+    diffLabelText.textContent = d.label;
+  }
+
+  // ─── Sound engine (Web Audio — no external files) ────────────────────
+  const Sound = (() => {
+    let actx = null;
+    let enabled = loadSoundPref();
+    function ensure() {
+      if (!actx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return null;
+        actx = new Ctx();
+      }
+      return actx;
+    }
+    function tone({ freq, duration = 0.14, type = 'sine',
+                    vol = 0.18, attack = 0.005, freqEnd = null,
+                    delay = 0 }) {
+      if (!enabled) return;
+      const c = ensure(); if (!c) return;
+      const t0 = c.currentTime + delay;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      if (freqEnd) osc.frequency.exponentialRampToValueAtTime(freqEnd, t0 + duration);
+      gain.gain.setValueAtTime(0, t0);
+      gain.gain.linearRampToValueAtTime(vol, t0 + attack);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+      osc.connect(gain).connect(c.destination);
+      osc.start(t0);
+      osc.stop(t0 + duration + 0.02);
+    }
+    function noise({ duration = 0.15, vol = 0.22, highpass = 1500 }) {
+      if (!enabled) return;
+      const c = ensure(); if (!c) return;
+      const t0 = c.currentTime;
+      const buf = c.createBuffer(1, Math.floor(c.sampleRate * duration), c.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+      }
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      const gain = c.createGain();
+      gain.gain.value = vol;
+      const filter = c.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.value = highpass;
+      src.connect(filter).connect(gain).connect(c.destination);
+      src.start(t0);
+    }
+    return {
+      resume()  { const c = ensure(); if (c && c.state === 'suspended') c.resume(); },
+      suspend() { if (actx && actx.state === 'running') actx.suspend(); },
+      setEnabled(v) {
+        enabled = !!v;
+        saveSoundPref(enabled);
+        refreshSoundUI();
+      },
+      isEnabled() { return enabled; },
+
+      // game sounds
+      grab()    { tone({ freq: 420, duration: 0.09, type: 'sine',     vol: 0.18 }); },
+      release() { tone({ freq: 260, duration: 0.08, type: 'sine',     vol: 0.10 }); },
+      snap() {
+        tone({ freq: 660,  duration: 0.08, type: 'sine', vol: 0.22 });
+        tone({ freq: 990,  duration: 0.14, type: 'sine', vol: 0.20, delay: 0.06 });
+      },
+      tick()    { tone({ freq: 540, duration: 0.06, type: 'square',   vol: 0.08 }); },
+      shutter() { noise({ duration: 0.16, vol: 0.30, highpass: 1800 }); },
+      capture() { tone({ freq: 880, duration: 0.10, type: 'triangle', vol: 0.15 }); },
+      aim()     { tone({ freq: 760, duration: 0.05, type: 'triangle', vol: 0.08 }); },
+      complete() {
+        const notes = [523.25, 659.25, 783.99, 1046.50]; // C E G C
+        notes.forEach((f, i) =>
+          tone({ freq: f, duration: 0.24, type: 'triangle', vol: 0.22, delay: i * 0.13 })
+        );
+      },
+    };
+  })();
+
+  function refreshSoundUI() {
+    const on = Sound.isEnabled();
+    soundBtn.textContent    = on ? '🔊 Sound' : '🔇 Muted';
+    soundBtn.classList.toggle('muted', !on);
+    soundToggleLbl.textContent = on ? '🔊 Sound effects on' : '🔇 Sound effects off';
+  }
+
+  // ─── Ad manager (GameMonetize SDK + simulated fallback) ──────────────
+  const AdManager = (() => {
+    const adOverlay   = document.getElementById('adOverlay');
+    const adTitle     = document.getElementById('adTitle');
+    const adCountdown = document.getElementById('adCountdown');
+    const adMsg       = document.getElementById('adMsg');
+    const adSkip      = document.getElementById('adSkip');
+
+    let sdkReady        = false;
+    let pending         = null;  // resolve fn of in-flight ad promise
+    let adShowing       = false;
+    let completionsSeen = 0;
+    let preRollShown    = false;
+
+    function hasRealAds() { return !!AD_CONFIG.gameId; }
+
+    // Load GameMonetize SDK if a game ID is configured.
+    function initSDK() {
+      if (!hasRealAds()) return;
+      window.SDK_OPTIONS = {
+        gameId: AD_CONFIG.gameId,
+        onEvent: (e) => {
+          switch (e && e.name) {
+            case 'SDK_READY':
+              sdkReady = true;
+              break;
+            case 'SDK_GAME_PAUSE':
+              // Ad is starting — make sure game audio is paused.
+              Sound.suspend();
+              break;
+            case 'SDK_GAME_START':
+              // Ad finished — resolve the promise and resume audio.
+              finishAd();
+              break;
+            case 'SDK_ERROR':
+              // Ad failed to load; don't block the player.
+              finishAd();
+              break;
+          }
+        },
+      };
+      // Official GameMonetize loader snippet (slightly cleaned up):
+      (function (i, s, o, g, r) {
+        i['GameMonetizeObject'] = r;
+        i[r] = i[r] || function () { (i[r].q = i[r].q || []).push(arguments); };
+        i[r].l = 1 * new Date();
+        const a = s.createElement(o);
+        const m = s.getElementsByTagName(o)[0];
+        a.async = 1;
+        a.src   = g;
+        m.parentNode.insertBefore(a, m);
+      })(window, document, 'script', 'https://api.gamemonetize.com/sdk.js', 'sdk');
+    }
+
+    function finishAd() {
+      if (!adShowing) return;
+      adShowing = false;
+      adOverlay.classList.remove('open');
+      Sound.resume();
+      const r = pending; pending = null;
+      if (r) r();
+    }
+
+    function showReal() {
+      return new Promise((resolve) => {
+        pending = resolve;
+        adShowing = true;
+
+        // Show our overlay with a generic message — the SDK will overlay
+        // its own ad iframe on top of everything.
+        adTitle.textContent     = 'Loading ad…';
+        adCountdown.textContent = '';
+        adMsg.textContent       = 'Your game will resume when the ad ends.';
+        adSkip.classList.remove('ready');
+        adOverlay.classList.add('open');
+        Sound.suspend();
+
+        let delivered = false;
+        try {
+          if (window.sdk) {
+            window.sdk('showBanner'); // GameMonetize interstitial
+            delivered = true;
+          }
+        } catch (err) {
+          console.warn('Ad call failed', err);
+        }
+
+        // Safety net — if the SDK never fires SDK_GAME_START (ad blocked,
+        // network error, etc.) don't leave the player stuck.
+        setTimeout(() => {
+          if (adShowing) {
+            console.warn('Ad timed out — continuing.');
+            finishAd();
+          }
+        }, delivered ? 45000 : 3000);
+      });
+    }
+
+    function showSimulated() {
+      return new Promise((resolve) => {
+        pending = resolve;
+        adShowing = true;
+        Sound.suspend();
+
+        const total = AD_CONFIG.simulatedSeconds;
+        const skipAt = AD_CONFIG.simulatedSkipAfter;
+        let remaining = total;
+
+        adTitle.textContent     = 'Simulated ad';
+        adCountdown.textContent = remaining;
+        adMsg.innerHTML =
+          '<strong style="color:var(--fg)">Development mode.</strong><br>' +
+          'Set <code>AD_CONFIG.gameId</code> at the top of the script to ' +
+          'your GameMonetize ID to show real ads.';
+        adSkip.classList.remove('ready');
+        adOverlay.classList.add('open');
+
+        const tick = setInterval(() => {
+          remaining--;
+          if (remaining <= 0) {
+            clearInterval(tick);
+            adCountdown.textContent = '0';
+            finishAd();
+            return;
+          }
+          adCountdown.textContent = remaining;
+          if (total - remaining >= skipAt) {
+            adSkip.classList.add('ready');
+          }
+        }, 1000);
+
+        // Store the interval so skip can clear it.
+        adSkip.onclick = () => {
+          clearInterval(tick);
+          finishAd();
+        };
+      });
+    }
+
+    // Public API --------------------------------------------------------
+    async function showAd() {
+      if (adShowing) return;
+      if (hasRealAds()) return showReal();
+      return showSimulated();
+    }
+
+    async function maybePreRoll() {
+      if (preRollShown || !AD_CONFIG.preRoll) return;
+      preRollShown = true;
+      await showAd();
+    }
+
+    async function onCompletion() {
+      completionsSeen++;
+      const every = AD_CONFIG.interstitialEvery | 0;
+      if (every > 0 && completionsSeen % every === 0) {
+        await showAd();
+      }
+    }
+
+    function isShowing() { return adShowing; }
+
+    return { initSDK, showAd, maybePreRoll, onCompletion, isShowing };
+  })();
+
+  // ─── State ───────────────────────────────────────────────────────────
+  const S = { LOADING:'LOADING', AIMING:'AIMING', COUNTDOWN:'COUNTDOWN',
+              PLAYING:'PLAYING', COMPLETE:'COMPLETE' };
+  let state = S.LOADING;
+
+  let photoCanvas   = null;
+  let pieces        = [];
+  let grabbed       = null;
+  let grabbedOffset = { x: 0, y: 0 };
+
+  let startTimeMs   = 0;
+  let elapsedMs     = 0;
+  let completionMs  = 0;
+
+  // Per-countdown tick tracking so each integer plays exactly once.
+  let lastTickPlayed = -1;
+
+  // ─── Pinch / cursor with hysteresis + frame-stability debouncing ─────
+  const PINCH_ENTER_RATIO = 0.32;
+  const PINCH_EXIT_RATIO  = 0.48;
+  const STABLE_FRAMES     = 2;
+
+  let cursor      = { x: W / 2, y: H / 2 };
+  let hasCursor   = false;
+  let pinched     = false;
+  let wantPinch   = false;
+  let stableCount = 0;
+
+  let countdownStartMs = 0;
+
+  // ─── Helpers ─────────────────────────────────────────────────────────
+  function setStatus(text, cls) {
+    statusText.textContent = text;
+    statusEl.classList.remove('ok', 'err');
+    if (cls) statusEl.classList.add(cls);
+  }
+  function setHint(text) { hintEl.textContent = text; }
+  function dist(ax, ay, bx, by) { return Math.hypot(ax - bx, ay - by); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function formatTime(ms) {
+    const s  = Math.floor(ms / 1000);
+    const m  = Math.floor(s / 60);
+    const ss = (s % 60).toString().padStart(2, '0');
+    const cs = Math.floor((ms % 1000) / 10).toString().padStart(2, '0');
+    return `${m.toString().padStart(2, '0')}:${ss}.${cs}`;
+  }
+  function landmarkToCanvas(lm) {
+    return { x: (1 - lm.x) * W, y: lm.y * H };
+  }
+
+  // ─── Prefs ───────────────────────────────────────────────────────────
+  function loadDiffPref()    { try { return localStorage.getItem('pp_diff') || null; } catch { return null; } }
+  function saveDiffPref(v)   { try { localStorage.setItem('pp_diff', v); } catch {} }
+  function loadSoundPref()   {
+    try {
+      const v = localStorage.getItem('pp_sound');
+      return v === null ? true : v === '1';
+    } catch { return true; }
+  }
+  function saveSoundPref(v)  { try { localStorage.setItem('pp_sound', v ? '1' : '0'); } catch {} }
+
+  // ─── MediaPipe Hands ─────────────────────────────────────────────────
+  const hands = new Hands({
+    locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`,
+  });
+  hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.6,
+    minTrackingConfidence:  0.5,
+  });
+  hands.onResults(onResults);
+
+  function onResults(results) {
+    updateCursorAndPinch(results);
+    draw();
+  }
+
+  function updateCursorAndPinch(results) {
+    const lms = results.multiHandLandmarks && results.multiHandLandmarks[0];
+    if (!lms) {
+      hasCursor = false;
+      if (pinched) {
+        pinched = false;
+        stableCount = 0;
+        onPinchEnd();
+      }
+      return;
+    }
+
+    const thumbTip = landmarkToCanvas(lms[4]);
+    const indexTip = landmarkToCanvas(lms[8]);
+    const wrist    = landmarkToCanvas(lms[0]);
+    const midMcp   = landmarkToCanvas(lms[9]);
+
+    const tx = (thumbTip.x + indexTip.x) / 2;
+    const ty = (thumbTip.y + indexTip.y) / 2;
+
+    if (!hasCursor) {
+      cursor.x = tx; cursor.y = ty;
+      hasCursor = true;
+    } else {
+      const d     = dist(cursor.x, cursor.y, tx, ty);
+      const alpha = clamp(0.25 + d / 400, 0.25, 0.75);
+      cursor.x = cursor.x * (1 - alpha) + tx * alpha;
+      cursor.y = cursor.y * (1 - alpha) + ty * alpha;
+    }
+
+    const scale = dist(wrist.x, wrist.y, midMcp.x, midMcp.y) || 1;
+    const dn    = dist(thumbTip.x, thumbTip.y, indexTip.x, indexTip.y) / scale;
+
+    const target = pinched ? (dn < PINCH_EXIT_RATIO) : (dn < PINCH_ENTER_RATIO);
+
+    if (target === pinched) {
+      stableCount = 0;
+    } else if (target === wantPinch) {
+      stableCount++;
+      if (stableCount >= STABLE_FRAMES) {
+        pinched = target;
+        stableCount = 0;
+        if (pinched) onPinchStart(); else onPinchEnd();
+      }
+    } else {
+      wantPinch   = target;
+      stableCount = 1;
+    }
+  }
+
+  // ─── Pinch events ────────────────────────────────────────────────────
+  function onPinchStart() {
+    if (!hasCursor) return;
+    if (AdManager.isShowing()) return; // ignore input during ads
+
+    if (state === S.AIMING) {
+      if (cursor.x >= BOX_X && cursor.x <= BOX_X + BOX_SIZE &&
+          cursor.y >= BOX_Y && cursor.y <= BOX_Y + BOX_SIZE) {
+        state = S.COUNTDOWN;
+        countdownStartMs = performance.now();
+        lastTickPlayed = -1;
+        Sound.aim();
+        setHint('Hold still — capturing in 3…');
+      }
+    } else if (state === S.PLAYING) {
+      let best = null, bestD = GRAB_RADIUS;
+      for (const p of pieces) {
+        if (p.locked) continue;
+        const d = dist(cursor.x, cursor.y, p.cx, p.cy);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      if (best) {
+        grabbed = best;
+        grabbedOffset.x = best.cx - cursor.x;
+        grabbedOffset.y = best.cy - cursor.y;
+        Sound.grab();
+      }
+    }
+  }
+
+  function onPinchEnd() {
+    if (AdManager.isShowing()) return; // ignore input during ads
+    if (state === S.PLAYING && grabbed) {
+      const p = grabbed;
+      if (dist(p.cx, p.cy, p.tx, p.ty) < SNAP_RADIUS) {
+        p.cx = p.tx; p.cy = p.ty; p.locked = true;
+        Sound.snap();
+      } else {
+        Sound.release();
+      }
+      grabbed = null;
+
+      if (pieces.every(pp => pp.locked)) {
+        state = S.COMPLETE;
+        completionMs = elapsedMs;
+        Sound.complete();
+        // Show an interstitial ad every N completions, then the board.
+        AdManager.onCompletion().then(() => showLeaderboard());
+      }
+    }
+  }
+
+  // ─── Snapshot / puzzle build ─────────────────────────────────────────
+  function takeSnapshot() {
+    const tmp = document.createElement('canvas');
+    tmp.width = W; tmp.height = H;
+    const tctx = tmp.getContext('2d');
+    tctx.save();
+    tctx.translate(W, 0);
+    tctx.scale(-1, 1);
+    tctx.drawImage(video, 0, 0, W, H);
+    tctx.restore();
+
+    photoCanvas = document.createElement('canvas');
+    photoCanvas.width  = BOX_SIZE;
+    photoCanvas.height = BOX_SIZE;
+    photoCanvas.getContext('2d').drawImage(
+      tmp, BOX_X, BOX_Y, BOX_SIZE, BOX_SIZE,
+      0, 0, BOX_SIZE, BOX_SIZE
+    );
+
+    Sound.shutter();
+    buildPuzzle();
+  }
+
+  function buildPuzzle() {
+    pieces = [];
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        pieces.push({
+          idx: r * N + c,
+          row: r, col: c,
+          size: PIECE,
+          tx: GRID_X + c * PIECE + PIECE / 2,
+          ty: GRID_Y + r * PIECE + PIECE / 2,
+          cx: 0, cy: 0,
+          locked: false,
+        });
+      }
+    }
+    scatter();
+    state        = S.PLAYING;
+    startTimeMs  = performance.now();
+    elapsedMs    = 0;
+    setHint('Pinch a piece to grab it. Release near its slot to snap in.');
+  }
+
+  function scatter() {
+    // Place each piece outside the target grid, avoiding overlaps.
+    const placed  = [];
+    const MARGIN  = PIECE * 0.55;
+    const MIN_GAP = PIECE * 0.85;
+    for (const p of pieces) {
+      let attempt = 0, x, y, ok;
+      do {
+        attempt++;
+        const side = Math.floor(Math.random() * 4);
+        if (side === 0) {           // top
+          x = MARGIN + Math.random() * (W - 2 * MARGIN);
+          y = MARGIN + Math.random() * Math.max(1, GRID_Y - MARGIN - PIECE / 2);
+        } else if (side === 1) {    // bottom
+          x = MARGIN + Math.random() * (W - 2 * MARGIN);
+          y = GRID_Y + GRID_SIZE + PIECE / 2
+            + Math.random() * Math.max(1, H - (GRID_Y + GRID_SIZE + PIECE) - MARGIN);
+        } else if (side === 2) {    // left
+          x = MARGIN + Math.random() * Math.max(1, GRID_X - MARGIN - PIECE / 2);
+          y = MARGIN + Math.random() * (H - 2 * MARGIN);
+        } else {                    // right
+          x = GRID_X + GRID_SIZE + PIECE / 2
+            + Math.random() * Math.max(1, W - (GRID_X + GRID_SIZE + PIECE) - MARGIN);
+          y = MARGIN + Math.random() * (H - 2 * MARGIN);
+        }
+        x = clamp(x, PIECE / 2 + 8, W - PIECE / 2 - 8);
+        y = clamp(y, PIECE / 2 + 8, H - PIECE / 2 - 8);
+
+        ok = true;
+        for (const q of placed) {
+          if (dist(x, y, q.cx, q.cy) < MIN_GAP) { ok = false; break; }
+        }
+      } while (!ok && attempt < 80);
+
+      p.cx = x; p.cy = y;
+      placed.push(p);
+    }
+  }
+
+  // ─── Drawing ─────────────────────────────────────────────────────────
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+
+    if (state === S.AIMING) {
+      drawCaptureBox(false);
+      drawCenterLabel('Pinch inside the box to capture', BOX_Y - 24);
+    } else if (state === S.COUNTDOWN) {
+      drawCaptureBox(true);
+      const t      = (performance.now() - countdownStartMs) / 1000;
+      const remain = 3 - t;
+      if (remain <= 0) {
+        Sound.capture();
+        takeSnapshot();
+      } else {
+        const current = Math.ceil(remain);
+        if (current !== lastTickPlayed) {
+          lastTickPlayed = current;
+          Sound.tick();
+        }
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle    = '#5ee1ff';
+        ctx.font         = 'bold 180px system-ui, sans-serif';
+        ctx.textAlign    = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor  = 'rgba(0,0,0,0.6)';
+        ctx.shadowBlur   = 20;
+        ctx.fillText(current, W / 2, H / 2);
+        ctx.restore();
+      }
+    } else if (state === S.PLAYING) {
+      elapsedMs = performance.now() - startTimeMs;
+      timerEl.textContent = formatTime(elapsedMs);
+      drawPuzzle();
+    } else if (state === S.COMPLETE) {
+      drawPuzzle();
+    }
+
+    if (hasCursor) drawCursor();
+  }
+
+  function drawCaptureBox(armed) {
+    ctx.save();
+    ctx.strokeStyle = armed ? '#6ee7a0' : '#5ee1ff';
+    ctx.lineWidth   = 3;
+    ctx.setLineDash([10, 8]);
+    ctx.strokeRect(BOX_X, BOX_Y, BOX_SIZE, BOX_SIZE);
+    ctx.setLineDash([]);
+
+    ctx.lineWidth = 6;
+    const c = 26;
+    const corners = [
+      [BOX_X,            BOX_Y,             1,  1],
+      [BOX_X + BOX_SIZE, BOX_Y,            -1,  1],
+      [BOX_X,            BOX_Y + BOX_SIZE,  1, -1],
+      [BOX_X + BOX_SIZE, BOX_Y + BOX_SIZE, -1, -1],
+    ];
+    for (const [x, y, sx, sy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(x, y + c * sy);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x + c * sx, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawCenterLabel(text, y) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(230, 237, 247, 0.85)';
+    ctx.font      = '600 18px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(text, W / 2, y);
+    ctx.restore();
+  }
+
+  function drawPuzzle() {
+    // Faint target grid
+    ctx.save();
+    ctx.strokeStyle = 'rgba(94, 225, 255, 0.35)';
+    ctx.lineWidth   = 2;
+    ctx.strokeRect(GRID_X, GRID_Y, GRID_SIZE, GRID_SIZE);
+    for (let i = 1; i < N; i++) {
+      ctx.beginPath();
+      ctx.moveTo(GRID_X + i * PIECE, GRID_Y);
+      ctx.lineTo(GRID_X + i * PIECE, GRID_Y + GRID_SIZE);
+      ctx.moveTo(GRID_X,              GRID_Y + i * PIECE);
+      ctx.lineTo(GRID_X + GRID_SIZE,  GRID_Y + i * PIECE);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (grabbed && hasCursor) {
+      const tx = cursor.x + grabbedOffset.x;
+      const ty = cursor.y + grabbedOffset.y;
+      grabbed.cx = grabbed.cx * 0.35 + tx * 0.65;
+      grabbed.cy = grabbed.cy * 0.35 + ty * 0.65;
+    }
+
+    const order = pieces.slice().sort((a, b) => {
+      const r = (a.locked ? 0 : 1) - (b.locked ? 0 : 1);
+      if (r !== 0) return r;
+      return (a === grabbed ? 1 : 0) - (b === grabbed ? 1 : 0);
+    });
+
+    for (const p of order) {
+      const sx = p.col * PIECE;
+      const sy = p.row * PIECE;
+      const dx = p.cx - PIECE / 2;
+      const dy = p.cy - PIECE / 2;
+
+      ctx.save();
+      if (p === grabbed) {
+        ctx.shadowColor   = 'rgba(0,0,0,0.65)';
+        ctx.shadowBlur    = 22;
+        ctx.shadowOffsetY = 6;
+      }
+      if (photoCanvas) {
+        ctx.drawImage(photoCanvas, sx, sy, PIECE, PIECE, dx, dy, PIECE, PIECE);
+      } else {
+        ctx.fillStyle = '#223';
+        ctx.fillRect(dx, dy, PIECE, PIECE);
+      }
+      ctx.lineWidth = p.locked ? 3 : 2;
+      ctx.strokeStyle = p.locked
+        ? 'rgba(110, 231, 160, 0.9)'
+        : (p === grabbed ? 'rgba(94, 225, 255, 1)' : 'rgba(255,255,255,0.75)');
+      ctx.strokeRect(dx, dy, PIECE, PIECE);
+      ctx.restore();
+    }
+
+    if (grabbed) {
+      const d = dist(grabbed.cx, grabbed.cy, grabbed.tx, grabbed.ty);
+      if (d < SNAP_RADIUS * 1.6) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(110, 231, 160, 0.85)';
+        ctx.lineWidth   = 3;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(
+          grabbed.tx - PIECE / 2, grabbed.ty - PIECE / 2,
+          PIECE, PIECE
+        );
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawCursor() {
+    ctx.save();
+    const r = pinched ? 12 : 20;
+    ctx.beginPath();
+    ctx.arc(cursor.x, cursor.y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = pinched ? '#6ee7a0' : '#5ee1ff';
+    ctx.lineWidth   = 3;
+    ctx.shadowColor = ctx.strokeStyle;
+    ctx.shadowBlur  = 10;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cursor.x, cursor.y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = pinched ? '#6ee7a0' : '#5ee1ff';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ─── Leaderboard (per-difficulty) ────────────────────────────────────
+  const LB_KEY = 'pinchPuzzleLB_v2';
+  let lbActiveTab = null;  // which diff is being viewed
+
+  function loadLB() {
+    try { return JSON.parse(localStorage.getItem(LB_KEY)) || []; }
+    catch { return []; }
+  }
+  function saveLB(list) { localStorage.setItem(LB_KEY, JSON.stringify(list)); }
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, c =>
+      ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  function renderTabs() {
+    lbTabs.innerHTML = '';
+    for (const key of Object.keys(DIFFICULTY)) {
+      const b = document.createElement('button');
+      b.textContent = DIFFICULTY[key].label;
+      if (key === lbActiveTab) b.classList.add('active');
+      b.addEventListener('click', () => {
+        lbActiveTab = key;
+        renderTabs();
+        renderLBList();
+      });
+      lbTabs.appendChild(b);
+    }
+  }
+
+  function renderLBList(highlightId) {
+    const list = loadLB()
+      .filter(e => e.diff === lbActiveTab)
+      .sort((a, b) => a.t - b.t)
+      .slice(0, 10);
+    lbList.innerHTML = list.length === 0
+      ? '<div style="opacity:0.6; padding:8px 2px;">No scores yet for this difficulty.</div>'
+      : list.map((e, i) =>
+          `<div class="row ${e.id === highlightId ? 'me' : ''}">
+             <span class="nm">${i + 1}. ${escapeHtml(e.name)}</span>
+             <span class="tg">${DIFFICULTY[e.diff].label}</span>
+             <span>${formatTime(e.t)}</span>
+           </div>`).join('');
+  }
+
+  function showLeaderboard() {
+    lb.classList.add('open');
+    lbTime.textContent = `Your time: ${formatTime(completionMs)} (${DIFFICULTY[currentDiff].label})`;
+    lbName.value = '';
+    lbName.focus();
+    lbActiveTab = currentDiff;
+    renderTabs();
+    renderLBList();
+  }
+
+  lbSave.addEventListener('click', () => {
+    const name = (lbName.value || 'Player').trim().slice(0, 16) || 'Player';
+    const id   = Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    const list = loadLB();
+    list.push({
+      id, name,
+      t: completionMs,
+      diff: currentDiff,
+      date: new Date().toISOString(),
+    });
+    saveLB(list);
+    lbActiveTab = currentDiff;
+    renderTabs();
+    renderLBList(id);
+    lbSave.disabled    = true;
+    lbSave.textContent = 'Saved ✓';
+    setTimeout(() => {
+      lbSave.disabled    = false;
+      lbSave.textContent = 'Save score';
+    }, 1500);
+  });
+  lbRestart.addEventListener('click', () => {
+    lb.classList.remove('open');
+    pieces = []; grabbed = null; photoCanvas = null;
+    state = S.AIMING;
+    timerEl.textContent = '00:00.00';
+    setHint('Pinch inside the box to capture a photo.');
+  });
+  lbClear.addEventListener('click', () => {
+    if (!confirm(`Clear all leaderboard scores for "${DIFFICULTY[lbActiveTab].label}"?`)) return;
+    const remaining = loadLB().filter(e => e.diff !== lbActiveTab);
+    saveLB(remaining);
+    renderLBList();
+  });
+
+  // ─── Gate (difficulty + sound) ───────────────────────────────────────
+  function renderDiffChoices() {
+    diffChoices.innerHTML = '';
+    for (const key of Object.keys(DIFFICULTY)) {
+      const d = DIFFICULTY[key];
+      const b = document.createElement('button');
+      b.innerHTML = `${d.label}<small>${d.sub}</small>`;
+      if (key === currentDiff) b.classList.add('active');
+      b.addEventListener('click', () => {
+        currentDiff = key;
+        saveDiffPref(key);
+        renderDiffChoices();
+      });
+      diffChoices.appendChild(b);
+    }
+  }
+
+  soundToggle.addEventListener('click', () => {
+    Sound.setEnabled(!Sound.isEnabled());
+  });
+  soundBtn.addEventListener('click', () => {
+    Sound.setEnabled(!Sound.isEnabled());
+  });
+
+  // Keyboard: M to mute/unmute
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'm' || e.key === 'M') {
+      // Avoid conflicting with typing in the name input.
+      if (document.activeElement !== lbName) {
+        Sound.setEnabled(!Sound.isEnabled());
+      }
+    }
+  });
+
+  // ─── Boot ────────────────────────────────────────────────────────────
+  async function boot() {
+    try {
+      // Start the AudioContext on a user gesture (the Start button click).
+      Sound.resume();
+
+      applyDifficulty(currentDiff);
+
+      setStatus('Requesting webcam…');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 1280, height: 720, facingMode: 'user' },
+        audio: false,
+      });
+      video.srcObject = stream;
+      await video.play();
+
+      setStatus('Starting tracker…');
+      const camera = new Camera(video, {
+        onFrame: async () => { await hands.send({ image: video }); },
+        width:  1280,
+        height: 720,
+      });
+      camera.start();
+
+      state = S.AIMING;
+      setStatus('Tracking', 'ok');
+      setHint('Pinch (thumb + index) inside the box to capture a photo.');
+    } catch (e) {
+      console.error(e);
+      setStatus('Camera error', 'err');
+      setHint(e && e.message ? e.message : 'Failed to start webcam.');
+    }
+  }
+
+  startBtn.addEventListener('click', async () => {
+    gate.classList.add('hidden');
+    // Pre-roll ad first, then boot the game. We intentionally run the ad
+    // BEFORE asking for webcam access so the permission prompt doesn't
+    // collide with the ad iframe.
+    await AdManager.maybePreRoll();
+    boot();
+  });
+
+  // ─── Init on load ────────────────────────────────────────────────────
+  AdManager.initSDK();
+  renderDiffChoices();
+  refreshSoundUI();
+  applyDifficulty(currentDiff);
+})();
+</script>
+</body>
+</html>
